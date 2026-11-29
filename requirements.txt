@@ -1,4 +1,4 @@
 flask
-playwright
+httpx[http2]
 gunicorn
 httpx
