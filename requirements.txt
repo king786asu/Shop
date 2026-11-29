@@ -1,4 +1,2 @@
 flask
-httpx[http2]
-gunicorn
-httpx
+curl_cffi
