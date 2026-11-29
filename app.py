@@ -278,23 +278,6 @@ async def check_card(cc, proxy_str=None):
 
             page = await context.new_page()
 
-            # ── RESPONSE interception: catch sessionToken from GQL response bodies ──
-            async def handle_response(response):
-                nonlocal session_token
-                if session_token:
-                    return
-                try:
-                    url = response.url
-                    if "unstable/graphql" in url or "checkouts" in url:
-                        body = await response.text()
-                        tok = extract_token_from_gql_response(body)
-                        if tok:
-                            session_token = tok
-                except Exception:
-                    pass
-
-            page.on("response", handle_response)
-
             # ── REQUEST interception: also sniff outgoing sessionToken in request bodies ──
             async def handle_request(route, req):
                 nonlocal session_token
@@ -319,13 +302,34 @@ async def check_card(cc, proxy_str=None):
 
             await page.route("**/*", handle_request)
 
-            # ── Navigate — networkidle waits for JS to finish, not just DOM ──
+            # ── Navigate — domcontentloaded is fast; we wait for token via event ──
+            token_event = asyncio.Event()
+
+            async def handle_response_early(response):
+                nonlocal session_token
+                if session_token:
+                    token_event.set()
+                    return
+                try:
+                    url = response.url
+                    if "unstable/graphql" in url or "checkouts" in url:
+                        body = await response.text()
+                        tok = extract_token_from_gql_response(body)
+                        if tok:
+                            session_token = tok
+                            token_event.set()
+                except Exception:
+                    pass
+
+            # Replace the generic response handler with this event-aware one
+            page.on("response", handle_response_early)
+
             for attempt in range(3):
                 try:
                     await page.goto(
                         checkout_url_final,
-                        wait_until="networkidle",   # was domcontentloaded — too early
-                        timeout=90000,
+                        wait_until="domcontentloaded",
+                        timeout=60000,
                     )
                     break
                 except Exception as e:
@@ -334,8 +338,11 @@ async def check_card(cc, proxy_str=None):
                         return {"status": "ERROR", "message": f"Playwright checkout load failed: {str(e)[:200]}"}
                     await asyncio.sleep(3)
 
-            # Give hydration a moment after networkidle settles
-            await asyncio.sleep(4)
+            # Wait up to 20s for token from response interception, then fall through
+            try:
+                await asyncio.wait_for(token_event.wait(), timeout=20)
+            except asyncio.TimeoutError:
+                pass
 
             # ── Fallback 1: poll window.__remixContext until hydrated ──
             if not session_token:
@@ -348,10 +355,10 @@ async def check_card(cc, proxy_str=None):
                                 return JSON.stringify(ctx).includes('"sessionToken"');
                             } catch(e) { return false; }
                         }""",
-                        timeout=20000,
+                        timeout=10000,
                     )
                 except Exception:
-                    pass  # timed out — fall through to next extraction
+                    pass
 
                 try:
                     session_token = await page.evaluate("""
