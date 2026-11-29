@@ -1,4 +1,4 @@
-# lang: Python | file: app.py | runtime: Python 3.13 | target: Railway + curl_cffi (no Playwright)
+# lang: Python | file: app.py | runtime: Python 3.13 | target: Railway + curl_cffi (no Playwright) | site: startplanner.myshopify.com
 # GET /shopify?cc=4111111111111111|01|2029|123
 # GET /shopify?cc=4111111111111111|01|2029|123&proxy=host:port:user:pass
 # GET /proxytest?proxy=host:port:user:pass
@@ -11,8 +11,8 @@ from curl_cffi.requests import AsyncSession
 app  = Flask(__name__)
 PORT = int(os.environ.get("PORT", 8080))
 
-VARIANT_ID  = 51064745918650
-SHOP_BASE   = "https://www.doyoueven.com"
+VARIANT_ID  = 43492584521795
+SHOP_BASE   = "https://startplanner.myshopify.com"
 GQL_URL     = f"{SHOP_BASE}/checkouts/unstable/graphql"
 VAULT_URL   = "https://elb.deposit.shopifycs.com/sessions"
 IMPERSONATE = "chrome124"
@@ -313,14 +313,14 @@ async def check_card(cc, proxy_str=None):
                     "firstName":   "John",
                     "lastName":    "Doe",
                     "address1":    "123 Main St",
-                    "city":        "Sydney",
-                    "countryCode": "AU",
-                    "zoneCode":    "NSW",
-                    "postalCode":  "2000",
-                    "phone":       "+61400000000",
+                    "city":        "New York",
+                    "countryCode": "US",
+                    "zoneCode":    "NY",
+                    "postalCode":  "10001",
+                    "phone":       "+12125550100",
                 }
             }
-            money         = {"value": {"amount": "0.00", "currencyCode": "AUD"}}
+            money         = {"value": {"amount": "0.00", "currencyCode": "USD"}}
             attempt_token = str(uuid.uuid4())
 
             variables = {
