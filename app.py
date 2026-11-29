@@ -442,12 +442,133 @@ def rawtest():
         loop.close()
     return jsonify(result)
 
+@app.route("/debug")
+def debug():
+    """
+    Dumps raw HTML from each checkout step so we can see what Shopify returns.
+    GET /debug?proxy=host:port:user:pass
+    """
+    proxy_str = request.args.get("proxy", "").strip() or None
+    proxy_url = parse_proxy(proxy_str)
+
+    async def _debug():
+        out = {}
+        try:
+            async with AsyncSession(impersonate=IMPERSONATE, proxy=proxy_url, timeout=45) as s:
+
+                r0 = await s.get(f"{SHOP_BASE}/cart", headers=HEADERS_BASE)
+                out["step0_cart_status"] = r0.status_code
+
+                r1 = await s.post(
+                    f"{SHOP_BASE}/cart/add.js",
+                    json={"items": [{"id": VARIANT_ID, "quantity": 1}]},
+                    headers={
+                        **HEADERS_BASE,
+                        "Content-Type":     "application/json",
+                        "X-Requested-With": "XMLHttpRequest",
+                        "Referer":          f"{SHOP_BASE}/cart",
+                        "Origin":           SHOP_BASE,
+                        "Sec-Fetch-Dest":   "empty",
+                        "Sec-Fetch-Mode":   "cors",
+                        "Sec-Fetch-Site":   "same-origin",
+                    }
+                )
+                out["step1_add_status"] = r1.status_code
+
+                r2 = await s.get(
+                    f"{SHOP_BASE}/checkout",
+                    headers={
+                        **HEADERS_BASE,
+                        "Referer":        f"{SHOP_BASE}/cart",
+                        "Sec-Fetch-Dest": "document",
+                        "Sec-Fetch-Mode": "navigate",
+                        "Sec-Fetch-Site": "same-origin",
+                    },
+                    allow_redirects=True,
+                )
+                checkout_url = str(r2.url)
+                out["step2_checkout_url"]    = checkout_url
+                out["step2_checkout_status"] = r2.status_code
+                out["step2_html_snippet"]    = r2.text[:3000]
+                out["step2_has_sessionToken"] = "sessionToken" in r2.text
+                out["step2_has_remixContext"] = "__remixContext" in r2.text
+
+                # Second hit to exact URL
+                r3 = await s.get(
+                    checkout_url,
+                    headers={
+                        **HEADERS_BASE,
+                        "Referer":        f"{SHOP_BASE}/checkout",
+                        "Sec-Fetch-Dest": "document",
+                        "Sec-Fetch-Mode": "navigate",
+                        "Sec-Fetch-Site": "same-origin",
+                    },
+                    allow_redirects=True,
+                )
+                out["step3_url"]              = str(r3.url)
+                out["step3_status"]           = r3.status_code
+                out["step3_html_snippet"]     = r3.text[:3000]
+                out["step3_has_sessionToken"] = "sessionToken" in r3.text
+                out["step3_has_remixContext"] = "__remixContext" in r3.text
+
+                # Clean URL
+                clean = checkout_url.split("?")[0]
+                r4 = await s.get(
+                    clean,
+                    headers={
+                        **HEADERS_BASE,
+                        "Referer":        checkout_url,
+                        "Sec-Fetch-Dest": "document",
+                        "Sec-Fetch-Mode": "navigate",
+                        "Sec-Fetch-Site": "same-origin",
+                    },
+                    allow_redirects=True,
+                )
+                out["step4_url"]              = str(r4.url)
+                out["step4_status"]           = r4.status_code
+                out["step4_html_snippet"]     = r4.text[:3000]
+                out["step4_has_sessionToken"] = "sessionToken" in r4.text
+                out["step4_has_remixContext"] = "__remixContext" in r4.text
+
+                # /information page
+                base     = clean.rstrip("/")
+                info_url = f"{base}/information"
+                r5 = await s.get(
+                    info_url,
+                    headers={
+                        **HEADERS_BASE,
+                        "Referer":        checkout_url,
+                        "Sec-Fetch-Dest": "document",
+                        "Sec-Fetch-Mode": "navigate",
+                        "Sec-Fetch-Site": "same-origin",
+                    },
+                    allow_redirects=True,
+                )
+                out["step5_url"]              = str(r5.url)
+                out["step5_status"]           = r5.status_code
+                out["step5_html_snippet"]     = r5.text[:3000]
+                out["step5_has_sessionToken"] = "sessionToken" in r5.text
+                out["step5_has_remixContext"] = "__remixContext" in r5.text
+
+        except Exception as e:
+            out["error"] = str(e)[:500]
+        return out
+
+    loop = asyncio.new_event_loop()
+    try:
+        result = loop.run_until_complete(_debug())
+    finally:
+        loop.close()
+    return jsonify(result)
+
+
 @app.route("/")
 def index():
     return jsonify({
         "status": "ok",
         "routes": {
             "/shopify":   "?cc=number|mm|yyyy|cvv&proxy=host:port:user:pass",
+            "/debug":     "?proxy=host:port:user:pass  — dump raw HTML from each checkout step",
             "/proxytest": "?proxy=host:port:user:pass",
             "/rawtest":   "?proxy=host:port:user:pass",
         }
